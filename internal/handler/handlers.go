@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/strbnm/metrics/internal/audit"
 	models "github.com/strbnm/metrics/internal/model"
 	"github.com/strbnm/metrics/internal/service"
 	"go.uber.org/zap"
@@ -28,16 +30,23 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
+// Auditor — интерфейс публикации событий аудита.
+type Auditor interface {
+	Publish(event audit.Event)
+}
+
 type Handler struct {
 	service MetricsService
 	pinger  Pinger
+	auditor Auditor // nil, если аудит отключён
 	logger  *zap.SugaredLogger
 }
 
-func NewHandler(service MetricsService, pinger Pinger, logger *zap.SugaredLogger) *Handler {
+func NewHandler(service MetricsService, pinger Pinger, auditor Auditor, logger *zap.SugaredLogger) *Handler {
 	return &Handler{
 		service: service,
 		pinger:  pinger,
+		auditor: auditor,
 		logger:  logger,
 	}
 
@@ -65,6 +74,8 @@ func (h *Handler) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
+	h.publishAudit(r, []models.Metrics{{ID: metricName, MType: metricType}})
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -164,6 +175,8 @@ func (h *Handler) UpdateJSONHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.publishAudit(r, []models.Metrics{metric})
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "OK")
@@ -232,7 +245,34 @@ func (h *Handler) UpdateBatchJSONHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	h.publishAudit(r, metrics)
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "OK")
+}
+
+func (h *Handler) publishAudit(r *http.Request, metrics []models.Metrics) {
+	if h.auditor == nil || len(metrics) == 0 {
+		return
+	}
+
+	names := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		names = append(names, m.ID)
+	}
+
+	h.auditor.Publish(audit.NewEvent(names, ClientIP(r)))
+}
+
+func ClientIP(r *http.Request) string {
+	// Если сервер за прокси/балансировщиком — смотреть заголовок
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
