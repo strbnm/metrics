@@ -1,0 +1,169 @@
+package audit
+
+import (
+	"sync"
+
+	"go.uber.org/zap"
+)
+
+// Sink — наблюдатель (приёмник аудита).
+type Sink interface {
+	Sink(event Event) error
+}
+
+type AsyncPublisher struct {
+	mu     sync.Mutex
+	closed bool
+	ch     chan Event
+
+	sinks   []Sink
+	workers map[int]chan struct{} // id воркера -> его канал остановки
+	nextID  int
+
+	minWorkers     int
+	maxWorkers     int
+	scaleThreshold int // глубина очереди, при которой добавляем воркера
+
+	wg     sync.WaitGroup
+	logger *zap.SugaredLogger
+}
+
+func NewAsyncPublisher(bufferSize, minWorkers, maxWorkers int, logger *zap.SugaredLogger, sinks ...Sink) *AsyncPublisher {
+	if minWorkers < 1 {
+		minWorkers = 1
+	}
+	if maxWorkers < minWorkers {
+		maxWorkers = minWorkers
+	}
+	if bufferSize < 1 {
+		bufferSize = 1
+	}
+
+	p := &AsyncPublisher{
+		ch:             make(chan Event, bufferSize),
+		sinks:          sinks,
+		workers:        make(map[int]chan struct{}),
+		minWorkers:     minWorkers,
+		maxWorkers:     maxWorkers,
+		scaleThreshold: max(bufferSize/2, 1),
+		logger:         logger,
+	}
+	// Запускаем базовый набор воркеров
+	for i := 0; i < minWorkers; i++ {
+		p.spawnWorker()
+	}
+	return p
+}
+
+// spawnWorker добавляет воркера. Вызывается с удержанием p.mu.
+func (p *AsyncPublisher) spawnWorker() {
+	p.nextID++
+	id := p.nextID
+	stop := make(chan struct{})
+	p.workers[id] = stop
+
+	p.wg.Add(1)
+	go p.worker(id, stop)
+}
+
+func (p *AsyncPublisher) worker(id int, stop chan struct{}) {
+	defer p.wg.Done()
+
+	for {
+		select {
+		case event, ok := <-p.ch:
+			if !ok {
+				// канал закрыт и очередь слита — выходим
+				return
+			}
+			p.dispatch(event)
+
+			if p.tryScaleDown(id) {
+				return
+			}
+		case <-stop:
+			return
+		}
+	}
+}
+
+// tryScaleDown удаляет воркера, если очередь пуста и воркеров больше минимума.
+// Вызывается самим воркером после обработки события.
+func (p *AsyncPublisher) tryScaleDown(id int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if len(p.workers) <= p.minWorkers || len(p.ch) > 0 {
+		return false
+	}
+	stop, ok := p.workers[id]
+	if !ok {
+		return false
+	}
+	delete(p.workers, id)
+	close(stop)
+
+	p.logger.Debugw("audit worker removed", "workers", len(p.workers))
+	return true
+}
+
+// maybeScaleUp добавляет воркера, если очередь перегружена.
+func (p *AsyncPublisher) maybeScaleUp() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.closed || len(p.workers) >= p.maxWorkers {
+		return
+	}
+	if len(p.ch) < p.scaleThreshold {
+		return
+	}
+
+	p.spawnWorker()
+	p.logger.Debugw("audit worker added",
+		"workers", len(p.workers), "queued", len(p.ch))
+}
+
+// Publish кладёт событие в очередь и не блокирует вызывающего.
+func (p *AsyncPublisher) Publish(event Event) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		p.logger.Warnw("audit publisher is closed, event dropped", "metrics", event.Metrics)
+		return
+	}
+
+	var queued bool
+	select {
+	case p.ch <- event:
+		queued = true
+	default:
+	}
+	p.mu.Unlock()
+
+	if queued {
+		p.maybeScaleUp()
+	} else {
+		p.logger.Warnw("audit queue is full, event dropped", "metrics", event.Metrics)
+	}
+}
+
+func (p *AsyncPublisher) dispatch(event Event) {
+	for _, s := range p.sinks {
+		if err := s.Sink(event); err != nil {
+			p.logger.Errorw("audit sink failed", "error", err)
+		}
+	}
+}
+
+// Stop прекращает приём событий, дожидается слива очереди и выхода воркеров.
+func (p *AsyncPublisher) Stop() {
+	p.mu.Lock()
+	if !p.closed {
+		p.closed = true
+		close(p.ch) // воркеры дочитывают остатки и выходят по ok == false
+	}
+	p.mu.Unlock()
+
+	p.wg.Wait()
+}
