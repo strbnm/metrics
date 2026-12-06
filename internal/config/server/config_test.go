@@ -382,12 +382,14 @@ func TestParseFlags(t *testing.T) {
 		},
 		{
 			name: "Empty env value ignored (fallback to flag)",
-			args: []string{"cmd", "-a", "flags:9090", "-i", "15", "-f", "test_metrics.json", "-r=false"},
+			args: []string{"cmd", "-a", "flags:9090", "-i", "15", "-f", "test_metrics.json", "-r=false", "--audit-file=audit.jsonl", "--audit-url=http://audit.ru"},
 			env: map[string]string{
 				"ADDRESS":           "", // пустая строка — игнорируется
 				"STORE_INTERVAL":    "", // пустая строка — игнорируется
 				"RESTORE":           "", // пустая строка — игнорируется
 				"FILE_STORAGE_PATH": "", // пустая строка — игнорируется
+				"AUDIT_URL":         "", // пустая строка — игнорируется
+				"AUDIT_FILE":        "", // пустая строка — игнорируется
 			},
 			wantErr: false,
 			expected: &Config{
@@ -397,6 +399,82 @@ func TestParseFlags(t *testing.T) {
 					FileStoragePath: "test_metrics.json",
 					Restore:         false,
 				},
+				Audit: AuditConfig{
+					URL:      "http://audit.ru",
+					FilePath: "audit.jsonl",
+				},
+			},
+		},
+		{
+			name:    "Custom audit file path via flags (env not set)",
+			args:    []string{"cmd", "--audit-file", "test_audit.jsonl"},
+			env:     nil,
+			wantErr: false,
+			expected: &Config{
+				RunAddr: "localhost:8080",
+				Store: StoreConfig{
+					StoreInterval:   300 * time.Second,
+					FileStoragePath: "metrics.json",
+					Restore:         true,
+				},
+				Audit: AuditConfig{
+					FilePath: "test_audit.jsonl",
+				},
+			},
+		},
+		{
+			name: "Env overrides flags for audit file path",
+			args: []string{"cmd", "--audit-file", "flag_audit.jsonl"},
+			env: map[string]string{
+				"AUDIT_FILE": "env_audit.jsonl",
+			},
+			wantErr: false,
+			expected: &Config{
+				RunAddr: "localhost:8080",
+				Store: StoreConfig{
+					StoreInterval:   300 * time.Second,
+					FileStoragePath: "metrics.json",
+					Restore:         true,
+				},
+				Audit: AuditConfig{
+					FilePath: "env_audit.jsonl",
+				},
+			},
+		},
+		{
+			name:    "Custom audit URL via flags (env not set)",
+			args:    []string{"cmd", "--audit-url", "http://audit.ru"},
+			env:     nil,
+			wantErr: false,
+			expected: &Config{
+				RunAddr: "localhost:8080",
+				Store: StoreConfig{
+					StoreInterval:   300 * time.Second,
+					FileStoragePath: "metrics.json",
+					Restore:         true,
+				},
+				Audit: AuditConfig{
+					URL: "http://audit.ru",
+				},
+			},
+		},
+		{
+			name: "Env overrides flags for audit URL",
+			args: []string{"cmd", "--audit-url", "http://audit-flag.ru"},
+			env: map[string]string{
+				"AUDIT_URL": "http://audit-env.ru",
+			},
+			wantErr: false,
+			expected: &Config{
+				RunAddr: "localhost:8080",
+				Store: StoreConfig{
+					StoreInterval:   300 * time.Second,
+					FileStoragePath: "metrics.json",
+					Restore:         true,
+				},
+				Audit: AuditConfig{
+					FilePath: "http://audit-env.ru",
+				},
 			},
 		},
 	}
@@ -404,7 +482,7 @@ func TestParseFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			originalEnv := make(map[string]*string)
-			for _, key := range []string{"ADDRESS", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY"} {
+			for _, key := range []string{"ADDRESS", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY", "AUDIT_FILE", "AUDIT_URL"} {
 				if val, ok := os.LookupEnv(key); ok {
 					originalEnv[key] = &val
 				} else {

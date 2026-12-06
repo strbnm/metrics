@@ -18,11 +18,17 @@ type StoreConfig struct {
 	Restore         bool
 }
 
+type AuditConfig struct {
+	FilePath string
+	URL      string
+}
+
 type Config struct {
 	RunAddr        string
 	Store          StoreConfig
 	DatabaseConfig db.DatabaseConfig
 	SignKey        string
+	Audit          AuditConfig
 }
 
 // NewServerConfig создаёт конфигурацию со значениями по умолчанию
@@ -35,6 +41,7 @@ func NewServerConfig() *Config {
 			Restore:         true,
 		},
 		DatabaseConfig: db.DatabaseConfig{},
+		Audit:          AuditConfig{},
 	}
 }
 
@@ -51,6 +58,9 @@ func ParseFlags() (*Config, error) {
 		"time interval between write data on disk in seconds")
 
 	flag.StringVar(&cfg.SignKey, "k", cfg.SignKey, "key for check sign request data and sign response data")
+
+	flag.StringVar(&cfg.Audit.FilePath, "audit-file", cfg.Audit.FilePath, "file path to store audit data")
+	flag.StringVar(&cfg.Audit.URL, "audit-url", cfg.Audit.URL, "URL for send audit data")
 
 	flag.Parse()
 
@@ -87,6 +97,14 @@ func ParseFlags() (*Config, error) {
 
 	if envSignKey, ok := os.LookupEnv("KEY"); ok && envSignKey != "" {
 		cfg.SignKey = strings.TrimSpace(envSignKey)
+	}
+
+	if envAuditFilePath, ok := os.LookupEnv("AUDIT_FILE"); ok && envAuditFilePath != "" {
+		cfg.Audit.FilePath = strings.TrimSpace(envAuditFilePath)
+	}
+
+	if envAuditURL, ok := os.LookupEnv("AUDIT_URL"); ok && envAuditURL != "" {
+		cfg.Audit.URL = strings.TrimSpace(envAuditURL)
 	}
 
 	// Валидируем RunAddr
