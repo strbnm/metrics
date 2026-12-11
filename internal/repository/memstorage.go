@@ -7,14 +7,22 @@ import (
 	models "github.com/strbnm/metrics/internal/model"
 )
 
+// storageKey — составной ключ метрики в хранилище. Структура вместо
+// склеенной строки «id+mType» исключает аллокацию конкатенации
+// на каждой операции Save/Get/SaveBatch.
+type storageKey struct {
+	id    string
+	mType string
+}
+
 type MemStorage struct {
-	metrics map[string]models.Metrics
+	metrics map[storageKey]models.Metrics
 	mu      sync.RWMutex
 }
 
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
-		metrics: make(map[string]models.Metrics),
+		metrics: make(map[storageKey]models.Metrics),
 	}
 }
 
@@ -30,7 +38,7 @@ func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 		return err
 	}
 
-	key := buildKey(metric.ID, metric.MType)
+	key := storageKey{id: metric.ID, mType: metric.MType}
 	switch metric.MType {
 	case models.Gauge:
 		r.metrics[key] = metric
@@ -59,8 +67,7 @@ func (r *MemStorage) Get(ctx context.Context, id string, mType string) (models.M
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	key := buildKey(id, mType)
-	metric, ok := r.metrics[key]
+	metric, ok := r.metrics[storageKey{id: id, mType: mType}]
 	if !ok {
 		return models.Metrics{}, ErrMetricNotFound
 	}
@@ -90,29 +97,31 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	tmp := make(map[string]models.Metrics, len(r.metrics))
-	for k, v := range r.metrics {
-		tmp[k] = v
-	}
-
+	// Валидируем весь батч до изменения хранилища: при ошибке хранилище
+	// остаётся нетронутым, как и в варианте с копией карты.
 	for _, m := range metrics {
 		if err := validate(m); err != nil {
 			return err
 		}
-		key := buildKey(m.ID, m.MType)
+	}
+
+	// Применяем батч на месте: копия всей карты на каждый батч
+	// была самой дорогой частью операции.
+	for _, m := range metrics {
+		key := storageKey{id: m.ID, mType: m.MType}
 
 		switch m.MType {
 		case models.Gauge:
-			tmp[key] = models.Metrics{
+			r.metrics[key] = models.Metrics{
 				ID:    m.ID,
 				MType: m.MType,
 				Value: m.Value,
 				Hash:  m.Hash,
 			}
 		case models.Counter:
-			existing, ok := tmp[key]
+			existing, ok := r.metrics[key]
 			if !ok {
-				tmp[key] = models.Metrics{
+				r.metrics[key] = models.Metrics{
 					ID:    m.ID,
 					MType: m.MType,
 					Delta: m.Delta,
@@ -120,7 +129,7 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 				}
 			} else {
 				newDelta := *existing.Delta + *m.Delta
-				tmp[key] = models.Metrics{
+				r.metrics[key] = models.Metrics{
 					ID:    m.ID,
 					MType: m.MType,
 					Delta: &newDelta,
@@ -130,12 +139,7 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 		}
 	}
 
-	r.metrics = tmp
 	return nil
-}
-
-func buildKey(id string, mType string) string {
-	return id + mType
 }
 
 func validate(m models.Metrics) error {

@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -124,31 +125,37 @@ func (h *Handler) ValueHandler(w http.ResponseWriter, r *http.Request) {
 
 func generateMetricsText(metrics []models.Metrics) string {
 	var sb strings.Builder
+	// Оценка средней длины строки «ID - value\n», чтобы Builder рос один раз
+	sb.Grow(len(metrics) * 24)
 
-	sort.Slice(metrics, func(i, j int) bool {
-		return metrics[i].ID < metrics[j].ID
+	// slices.SortFunc не использует reflect, в отличие от sort.Slice
+	slices.SortFunc(metrics, func(a, b models.Metrics) int {
+		return strings.Compare(a.ID, b.ID)
 	})
 
 	for _, metric := range metrics {
-		var valueStr string
+		sb.WriteString(metric.ID)
+		sb.WriteString(" - ")
+
 		switch metric.MType {
 		case models.Gauge:
 			if metric.Value != nil {
-				valueStr = fmt.Sprint(*metric.Value)
+				// 'g' с точностью -1 — то же представление, что у fmt.Sprint
+				sb.WriteString(strconv.FormatFloat(*metric.Value, 'g', -1, 64))
 			} else {
-				valueStr = "NaN"
+				sb.WriteString("NaN")
 			}
 		case models.Counter:
 			if metric.Delta != nil {
-				valueStr = fmt.Sprintf("%d", *metric.Delta)
+				sb.WriteString(strconv.FormatInt(*metric.Delta, 10))
 			} else {
-				valueStr = "NaN"
+				sb.WriteString("NaN")
 			}
 		default:
-			valueStr = "unknown"
+			sb.WriteString("unknown")
 		}
 
-		sb.WriteString(fmt.Sprintf("%s - %s\n", metric.ID, valueStr))
+		sb.WriteByte('\n')
 	}
 
 	return sb.String()

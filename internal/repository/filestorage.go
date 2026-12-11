@@ -74,10 +74,9 @@ func (r *FileStorage) Load() error {
 		return fmt.Errorf("repository: decode metrics: %w", errDecode)
 	}
 
-	metrics := make(map[string]models.Metrics, len(loaded))
+	metrics := make(map[storageKey]models.Metrics, len(loaded))
 	for _, metric := range loaded {
-		key := buildKey(metric.ID, metric.MType)
-		metrics[key] = metric
+		metrics[storageKey{id: metric.ID, mType: metric.MType}] = metric
 	}
 	r.MemStorage.metrics = metrics
 	r.logger.Debugf("loaded %d metrics", len(loaded))
