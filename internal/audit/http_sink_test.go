@@ -54,7 +54,7 @@ func TestHTTPSink_SendsEvent(t *testing.T) {
 		assert.Equal(t, "application/json", got.contentType)
 		assert.Equal(t, ev.Metrics, got.event.Metrics)
 		assert.Equal(t, ev.IPAddress, got.event.IPAddress)
-		assert.Equal(t, ev.Ts, got.event.Ts)
+		assert.Equal(t, ev.TS, got.event.TS)
 	case <-time.After(2 * time.Second):
 		t.Fatal("сервер не получил событие аудита")
 	}

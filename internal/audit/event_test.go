@@ -11,7 +11,7 @@ import (
 
 func TestEvent_JSONFormat(t *testing.T) {
 	ev := Event{
-		Ts:        12345678,
+		TS:        12345678,
 		Metrics:   []string{"Alloc", "Frees"},
 		IPAddress: "192.168.0.42",
 	}
@@ -33,6 +33,6 @@ func TestNewEvent(t *testing.T) {
 
 	assert.Equal(t, []string{"Alloc"}, ev.Metrics)
 	assert.Equal(t, "192.168.0.42", ev.IPAddress)
-	assert.GreaterOrEqual(t, ev.Ts, before)
-	assert.LessOrEqual(t, ev.Ts, after)
+	assert.GreaterOrEqual(t, ev.TS, before)
+	assert.LessOrEqual(t, ev.TS, after)
 }

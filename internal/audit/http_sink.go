@@ -42,12 +42,7 @@ func (s *HTTPSink) Sink(event Event) error {
 	if err != nil {
 		return fmt.Errorf("send audit event: %w", err)
 	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-
-		}
-	}(resp.Body)
+	defer resp.Body.Close()
 
 	// Тело ответа нужно прочитать и закрыть, чтобы переиспользовать соединение
 	_, err = io.Copy(io.Discard, resp.Body)
