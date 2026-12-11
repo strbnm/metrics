@@ -68,7 +68,11 @@ func run() error {
 
 	metricsService := service.NewMetricsService(storage, appLogger)
 
-	h := handler.NewHandler(metricsService, pinger, auditor, appLogger)
+	var auditSink handler.Auditor
+	if auditor != nil {
+		auditSink = auditor
+	}
+	h := handler.NewHandler(metricsService, pinger, auditSink, appLogger)
 
 	srv := &http.Server{
 		Addr:              cfg.RunAddr,
@@ -242,5 +246,5 @@ func newAuditor(
 		return nil, cleanup, nil
 	}
 
-	return audit.NewAsyncPublisher(64, 1, 4, appLogger, sinks...), cleanup, nil
+	return audit.NewAsyncPublisher(1024, 1, 4, appLogger, sinks...), cleanup, nil
 }
