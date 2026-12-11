@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -117,6 +118,11 @@ func ParseFlags() (*Config, error) {
 		return nil, err
 	}
 
+	// Валидируем Audit.URL
+	if err := validateAuditURL(cfg.Audit.URL); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
 }
 
@@ -152,5 +158,22 @@ func validateAndApplyInterval(cfg *Config, intervalSec int64) error {
 
 	cfg.Store.StoreInterval = time.Duration(intervalSec) * time.Second
 
+	return nil
+}
+
+func validateAuditURL(raw string) error {
+	if raw == "" {
+		return nil // аудит отключён — проверять нечего
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid audit URL %q: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("audit URL %q must have http/https scheme", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("audit URL %q must contain a host", raw)
+	}
 	return nil
 }
