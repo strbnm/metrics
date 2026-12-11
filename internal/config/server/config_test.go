@@ -473,7 +473,7 @@ func TestParseFlags(t *testing.T) {
 					Restore:         true,
 				},
 				Audit: AuditConfig{
-					FilePath: "http://audit-env.ru",
+					URL: "http://audit-env.ru",
 				},
 			},
 		},
@@ -528,6 +528,74 @@ func TestParseFlags(t *testing.T) {
 					"Store.Restore должен совпадать с ожидаемым")
 				assert.Equal(t, tt.expected.DatabaseConfig.DatabaseDSN, cfg.DatabaseConfig.DatabaseDSN,
 					"DatabaseConfig.DatabaseDSN должен совпадать с ожидаемым")
+				assert.Equal(t, tt.expected.Audit, cfg.Audit,
+					"Audit должен совпадать с ожидаемым")
+			}
+		})
+	}
+}
+
+func TestValidateAuditURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{
+			name:    "Valid http URL",
+			raw:     "http://audit.ru",
+			wantErr: false,
+		},
+		{
+			name:    "Valid https URL with path",
+			raw:     "https://audit.example.com/api/v1/audit",
+			wantErr: false,
+		},
+		{
+			name:    "Valid URL with port",
+			raw:     "http://localhost:9090/audit",
+			wantErr: false,
+		},
+		{
+			name:    "Empty URL means audit disabled",
+			raw:     "",
+			wantErr: false,
+		},
+		{
+			name:    "Missing scheme",
+			raw:     "audit.ru/send",
+			wantErr: true,
+		},
+		{
+			name:    "Unsupported scheme",
+			raw:     "ftp://audit.ru",
+			wantErr: true,
+		},
+		{
+			name:    "Single slash after scheme - no host",
+			raw:     "http:/audit.ru",
+			wantErr: true,
+		},
+		{
+			name:    "Hostport without scheme - parsed as scheme without host",
+			raw:     "localhost:9090",
+			wantErr: true,
+		},
+		{
+			name:    "Unparseable URL",
+			raw:     "http://[::1",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateAuditURL(tt.raw)
+
+			if tt.wantErr {
+				require.Error(t, err, "Должна быть ошибка валидации для '%s'", tt.raw)
+			} else {
+				require.NoError(t, err, "Не должно быть ошибок валидации для '%s'", tt.raw)
 			}
 		})
 	}

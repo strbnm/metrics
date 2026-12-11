@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/strbnm/metrics/internal/audit"
 	models "github.com/strbnm/metrics/internal/model"
 	"github.com/strbnm/metrics/internal/service"
 	"github.com/strbnm/metrics/internal/service/mock"
@@ -149,7 +151,7 @@ func TestHandler_UpdateHandler(t *testing.T) {
 			w := httptest.NewRecorder()
 			testLogger := zap.NewNop().Sugar()
 			srv := service.NewMetricsService(mockRepo, testLogger)
-			h := NewHandler(srv, nil, testLogger)
+			h := NewHandler(srv, nil, nil, testLogger)
 
 			r := chi.NewRouter()
 			r.Route("/", func(r chi.Router) {
@@ -288,7 +290,7 @@ func TestHandler_ValueHandler(t *testing.T) {
 
 			testLogger := zap.NewNop().Sugar()
 			srv := service.NewMetricsService(mockRepo, testLogger)
-			h := NewHandler(srv, nil, testLogger)
+			h := NewHandler(srv, nil, nil, testLogger)
 
 			r := chi.NewRouter()
 			r.Route("/", func(r chi.Router) {
@@ -391,7 +393,7 @@ func TestHandler_ListAllMetricsHandler(t *testing.T) {
 
 	testLogger := zap.NewNop().Sugar()
 	srv := service.NewMetricsService(mockRepo, testLogger)
-	h := NewHandler(srv, nil, testLogger)
+	h := NewHandler(srv, nil, nil, testLogger)
 
 	expectedBody := "Alloc - 1.000001\nHeapAlloc - 10.1000015\nPollCount - 100\n"
 	expectedContentType := "text/html; charset=utf-8"
@@ -581,7 +583,7 @@ func TestHandler_UpdateJSONHandler(t *testing.T) {
 			w := httptest.NewRecorder()
 			testLogger := zap.NewNop().Sugar()
 			srv := service.NewMetricsService(mockRepo, testLogger)
-			h := NewHandler(srv, nil, testLogger)
+			h := NewHandler(srv, nil, nil, testLogger)
 
 			r := chi.NewRouter()
 			r.Route("/", func(r chi.Router) {
@@ -724,7 +726,7 @@ func TestHandler_ValueJSONHandler(t *testing.T) {
 
 			testLogger := zap.NewNop().Sugar()
 			srv := service.NewMetricsService(mockRepo, testLogger)
-			h := NewHandler(srv, nil, testLogger)
+			h := NewHandler(srv, nil, nil, testLogger)
 
 			request := httptest.NewRequest(test.method, test.url, bytes.NewBuffer(test.body))
 			// создаём новый Recorder
@@ -917,7 +919,7 @@ func TestHandler_UpdateBatchJSONHandler(t *testing.T) {
 			w := httptest.NewRecorder()
 			testLogger := zap.NewNop().Sugar()
 			srv := service.NewMetricsService(mockRepo, testLogger)
-			h := NewHandler(srv, nil, testLogger)
+			h := NewHandler(srv, nil, nil, testLogger)
 
 			r := chi.NewRouter()
 			r.Route("/", func(r chi.Router) {
@@ -934,6 +936,208 @@ func TestHandler_UpdateBatchJSONHandler(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, test.want.response, strings.TrimSpace(string(resBody)))
 			assert.Equal(t, test.want.contentType, res.Header.Get("Content-Type"))
+		})
+	}
+}
+
+// fakeAuditor запоминает опубликованные события аудита.
+type fakeAuditor struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (f *fakeAuditor) Publish(event audit.Event) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, event)
+}
+
+func (f *fakeAuditor) published() []audit.Event {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]audit.Event(nil), f.events...)
+}
+
+func TestHandler_PublishAudit(t *testing.T) {
+	tests := []struct {
+		name        string
+		url         string
+		method      string
+		body        []byte
+		setupSave   bool
+		batch       bool // /updates вызывает SaveBatch, остальные — Save
+		repoErr     error
+		wantCode    int
+		wantEvents  int
+		wantMetrics []string
+	}{
+		{
+			name:        "positive test #1 - update via URL params",
+			url:         "/update/gauge/Alloc/1.0001",
+			method:      http.MethodPost,
+			setupSave:   true,
+			wantCode:    http.StatusOK,
+			wantEvents:  1,
+			wantMetrics: []string{"Alloc"},
+		},
+		{
+			name:        "positive test #2 - update via JSON",
+			url:         "/update",
+			method:      http.MethodPost,
+			body:        []byte(`{"type":"counter","id":"PollCount","delta":100}`),
+			setupSave:   true,
+			wantCode:    http.StatusOK,
+			wantEvents:  1,
+			wantMetrics: []string{"PollCount"},
+		},
+		{
+			name:        "positive test #3 - batch update",
+			url:         "/updates",
+			method:      http.MethodPost,
+			body:        []byte(`[{"type":"gauge","id":"Alloc","value":1.0001},{"type":"counter","id":"PollCount","delta":10}]`),
+			setupSave:   true,
+			batch:       true,
+			wantCode:    http.StatusOK,
+			wantEvents:  1,
+			wantMetrics: []string{"Alloc", "PollCount"},
+		},
+		{
+			name:       "negative test #4 - invalid metric type",
+			url:        "/update/histogram/SomeHist/100",
+			method:     http.MethodPost,
+			wantCode:   http.StatusBadRequest,
+			wantEvents: 0,
+		},
+		{
+			name:       "negative test #5 - invalid JSON body",
+			url:        "/update",
+			method:     http.MethodPost,
+			body:       []byte(`{not valid json`),
+			wantCode:   http.StatusBadRequest,
+			wantEvents: 0,
+		},
+		{
+			name:       "negative test #6 - empty batch",
+			url:        "/updates",
+			method:     http.MethodPost,
+			body:       []byte(`[]`),
+			wantCode:   http.StatusBadRequest,
+			wantEvents: 0,
+		},
+		{
+			name:       "negative test #7 - repository error",
+			url:        "/update/gauge/Alloc/1.0001",
+			method:     http.MethodPost,
+			setupSave:  true,
+			repoErr:    errors.New("db connection lost"),
+			wantCode:   http.StatusInternalServerError,
+			wantEvents: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockRepo := mock.NewMockRepository(ctrl)
+
+			if test.setupSave {
+				if test.batch {
+					mockRepo.EXPECT().
+						SaveBatch(gomock.Any(), gomock.Any()).
+						Return(test.repoErr)
+				} else {
+					mockRepo.EXPECT().
+						Save(gomock.Any(), gomock.Any()).
+						Return(test.repoErr)
+				}
+			}
+
+			auditor := &fakeAuditor{}
+			testLogger := zap.NewNop().Sugar()
+			srv := service.NewMetricsService(mockRepo, testLogger)
+			h := NewHandler(srv, nil, auditor, testLogger)
+
+			r := chi.NewRouter()
+			r.Post("/update/{metricType}/{metricName}/{metricValue}", h.UpdateHandler)
+			r.Post("/update", h.UpdateJSONHandler)
+			r.Post("/updates", h.UpdateBatchJSONHandler)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(test.method, test.url, bytes.NewReader(test.body)))
+
+			assert.Equal(t, test.wantCode, w.Code)
+
+			events := auditor.published()
+			require.Len(t, events, test.wantEvents)
+
+			// httptest.NewRequest задаёт RemoteAddr "192.0.2.1:1234"
+			for _, ev := range events {
+				assert.Equal(t, "192.0.2.1", ev.IPAddress)
+			}
+
+			if test.wantEvents > 0 {
+				assert.Equal(t, test.wantMetrics, events[0].Metrics)
+			}
+		})
+	}
+}
+
+func TestHandler_UpdateWithoutAuditor(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockRepo := mock.NewMockRepository(ctrl)
+	mockRepo.EXPECT().
+		Save(gomock.Any(), gomock.Any()).
+		Return(nil)
+
+	testLogger := zap.NewNop().Sugar()
+	srv := service.NewMetricsService(mockRepo, testLogger)
+	// auditor == nil — аудит отключён
+	h := NewHandler(srv, nil, nil, testLogger)
+
+	r := chi.NewRouter()
+	r.Post("/update/{metricType}/{metricName}/{metricValue}", h.UpdateHandler)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/update/gauge/Alloc/1.0", nil))
+
+	// Нет паники, ответ успешный
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestClientIP(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		xff        string
+		want       string
+	}{
+		{
+			name:       "positive test #1 - from RemoteAddr",
+			remoteAddr: "192.168.0.42:1234",
+			want:       "192.168.0.42",
+		},
+		{
+			name:       "positive test #2 - X-Forwarded-For is ignored",
+			remoteAddr: "10.0.0.1:5555",
+			xff:        "203.0.113.7, 10.0.0.1",
+			want:       "10.0.0.1",
+		},
+		{
+			name:       "positive test #3 - RemoteAddr without port",
+			remoteAddr: "192.168.0.42",
+			want:       "192.168.0.42",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = test.remoteAddr
+			if test.xff != "" {
+				r.Header.Set("X-Forwarded-For", test.xff)
+			}
+
+			assert.Equal(t, test.want, ClientIP(r))
 		})
 	}
 }
