@@ -265,11 +265,10 @@ func (h *Handler) publishAudit(r *http.Request, metrics []models.Metrics) {
 	h.auditor.Publish(audit.NewEvent(names, ClientIP(r)))
 }
 
+// ClientIP извлекает IP клиента из RemoteAddr.
+// Заголовки вроде X-Forwarded-For не доверяем: их может подделать сам клиент,
+// и в аудит попадёт сфальсифицированный адрес.
 func ClientIP(r *http.Request) string {
-	// Если сервер за прокси/балансировщиком — смотреть заголовок
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
