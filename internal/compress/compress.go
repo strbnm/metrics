@@ -1,3 +1,11 @@
+// Package compress предоставляет общие для агента и сервера утилиты
+// сжатия gzip.
+//
+// Основные возможности: разовое сжатие данных (Compress), переиспользуемые
+// через sync.Pool gzip-писатели и читатели (GetWriter/PutWriter,
+// GetReader/PutReader — самый дорогой ресурс здесь не само сжатие, а
+// создание Writer/Reader), а также проверка Content-Type (IsCompressible)
+// для middleware сжатия HTTP-ответов.
 package compress
 
 import (
@@ -8,8 +16,11 @@ import (
 	"sync"
 )
 
+// CompressionLevel — уровень сжатия gzip, общий для сервера и агента.
 const CompressionLevel = gzip.DefaultCompression
 
+// AllowedTypes — Content-Type, тела которых разрешено сжимать в middleware
+// (проверка по типу без параметров, см. IsCompressible).
 var AllowedTypes = map[string]bool{
 	"application/json": true,
 	"text/html":        true,
@@ -76,6 +87,7 @@ func PutReader(zr *gzip.Reader) {
 	gzipReaderPool.Put(zr)
 }
 
+// Compress сжимает data gzip-писателем из пула и возвращает результат.
 func Compress(data []byte) ([]byte, error) {
 	// Одно выделение буфера под результат: сжатые данные не превосходят
 	// исходные, что дешевле серии ростов буфера при записи.
@@ -94,10 +106,14 @@ func Compress(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// NewWriter возвращает gzip-писатель из пула, настроенный на запись в w.
+// Писатель всегда должен освобождаться вызовом PutWriter.
 func NewWriter(w io.Writer) (*gzip.Writer, error) {
 	return GetWriter(w), nil
 }
 
+// NewReader возвращает gzip-читатель из пула, настроенный на чтение из r.
+// Читатель всегда должен освобождаться вызовом PutReader.
 func NewReader(r io.Reader) (*gzip.Reader, error) {
 	return GetReader(r)
 }

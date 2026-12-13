@@ -12,6 +12,12 @@ import (
 	"go.uber.org/zap"
 )
 
+// DBStorage — хранилище метрик в PostgreSQL.
+//
+// Все операции выполняются с повторами (retry.Do) для retriable-ошибок БД
+// и сетевых сбоев. Значения counter увеличиваются на стороне СУБД
+// (INSERT ... ON CONFLICT DO UPDATE), поэтому накопление корректно даже при
+// конкурентных обновлениях.
 type DBStorage struct {
 	db         *sql.DB
 	classifier *postgres.PostgresErrorClassifier
@@ -47,6 +53,8 @@ SELECT id, type, delta, value, hash
 FROM metrics;`
 )
 
+// Save сохраняет метрику одним upsert-запросом: gauge — перезапись значения,
+// counter — прибавление дельты к сохранённому значению.
 func (s *DBStorage) Save(ctx context.Context, metric models.Metrics) error {
 	if err := validate(metric); err != nil {
 		return err
@@ -64,6 +72,8 @@ func (s *DBStorage) Save(ctx context.Context, metric models.Metrics) error {
 	}, nil, s.isRetriable)
 }
 
+// Get возвращает метрику по имени и типу; если строки нет —
+// ErrMetricNotFound.
 func (s *DBStorage) Get(ctx context.Context, id string, mType string) (models.Metrics, error) {
 	var result models.Metrics
 
@@ -82,6 +92,8 @@ func (s *DBStorage) Get(ctx context.Context, id string, mType string) (models.Me
 	return result, err
 }
 
+// List возвращает все метрики, прочитанные в одной read-only транзакции
+// с изоляцией repeatable read — согласованный снапшот данных.
 func (s *DBStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	var result []models.Metrics
 
@@ -116,6 +128,8 @@ func (s *DBStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	return result, err
 }
 
+// SaveBatch применяет пакет метрик в одной транзакции: либо все метрики
+// сохраняются, либо ни одна. Пустой батч — no-op.
 func (s *DBStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) error {
 	if len(metrics) == 0 {
 		return nil
@@ -164,6 +178,7 @@ func (s *DBStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) err
 	}, nil, s.isRetriable)
 }
 
+// NewDBStorage создаёт хранилище поверх открытого соединения *sql.DB.
 func NewDBStorage(db *sql.DB, logger *zap.SugaredLogger) *DBStorage {
 	return &DBStorage{
 		db:         db,
@@ -172,6 +187,7 @@ func NewDBStorage(db *sql.DB, logger *zap.SugaredLogger) *DBStorage {
 	}
 }
 
+// Ping проверяет доступность БД (реализует handler.Pinger).
 func (s *DBStorage) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }

@@ -1,3 +1,6 @@
+// Package service реализует бизнес-логику сервера метрик: валидацию и
+// нормализацию метрик поверх хранилища (Repository), а также сбор метрик
+// на стороне агента (Collector).
 package service
 
 import (
@@ -9,11 +12,18 @@ import (
 	"go.uber.org/zap"
 )
 
+// MetricsService — реализация бизнес-логики над метриками.
+// Все операции делегируются хранилищу через Repository, предварительно
+// валидируя и нормализуя данные. Реализует handler.MetricsService.
 type MetricsService struct {
 	repo   Repository
 	logger *zap.SugaredLogger
 }
 
+// UpdateMetric обновляет метрику из строковых параметров (формат
+// URL-запроса): значение парсится по типу — float64 для gauge, int64 для
+// counter. Ошибки валидации: ErrInvalidMetricType, ErrEmptyMetricName,
+// ErrEmptyMetricValue, ErrInvalidMetricValue.
 func (s *MetricsService) UpdateMetric(ctx context.Context, metricType, metricName, valueStr string) error {
 	if metricType != models.Gauge && metricType != models.Counter {
 		return ErrInvalidMetricType
@@ -54,10 +64,13 @@ func (s *MetricsService) UpdateMetric(ctx context.Context, metricType, metricNam
 	return s.repo.Save(ctx, metric)
 }
 
+// ListAllMetrics возвращает все сохранённые метрики; порядок не определён.
 func (s *MetricsService) ListAllMetrics(ctx context.Context) ([]models.Metrics, error) {
 	return s.repo.List(ctx)
 }
 
+// GetMetricValue возвращает текущее значение метрики строкой (для counter —
+// накопленную сумму). Ошибка означает, что метрика не найдена.
 func (s *MetricsService) GetMetricValue(ctx context.Context, metricName, metricType string) (string, error) {
 	metric, err := s.repo.Get(ctx, metricName, metricType)
 	if err != nil {
@@ -73,6 +86,10 @@ func (s *MetricsService) GetMetricValue(ctx context.Context, metricName, metricT
 	}
 }
 
+// UpdateMetricFromModel обновляет метрику из структуры models.Metrics
+// (формат JSON API). Нормализует модель под тип: для Counter обнуляет Value,
+// для Gauge — Delta. Если значение по типу не задано, возвращает
+// ErrEmptyMetricValue.
 func (s *MetricsService) UpdateMetricFromModel(ctx context.Context, m models.Metrics) error {
 	switch m.MType {
 	case models.Counter:
@@ -91,6 +108,9 @@ func (s *MetricsService) UpdateMetricFromModel(ctx context.Context, m models.Met
 	return s.repo.Save(ctx, m)
 }
 
+// GetMetric заполняет m сохранённым значением метрики по её ID и MType:
+// m не заменяется целиком, а получает только Delta или Value в зависимости
+// от типа. Ошибка означает, что метрика не найдена.
 func (s *MetricsService) GetMetric(ctx context.Context, m *models.Metrics) error {
 	metric, err := s.repo.Get(ctx, m.ID, m.MType)
 	if err != nil {
@@ -109,6 +129,9 @@ func (s *MetricsService) GetMetric(ctx context.Context, m *models.Metrics) error
 	return nil
 }
 
+// UpdateMetrics сохраняет пакет метрик. Перед сохранением проверяет тип и
+// имя каждой метрики (ErrInvalidMetricType, ErrEmptyMetricName); применение
+// батча атомарно — при ошибке хранилище не меняется.
 func (s *MetricsService) UpdateMetrics(ctx context.Context, metrics []models.Metrics) error {
 	for _, m := range metrics {
 		if m.MType != models.Gauge && m.MType != models.Counter {
@@ -122,6 +145,7 @@ func (s *MetricsService) UpdateMetrics(ctx context.Context, metrics []models.Met
 	return s.repo.SaveBatch(ctx, metrics)
 }
 
+// NewMetricsService создаёт MetricsService поверх хранилища repo.
 func NewMetricsService(repo Repository, logger *zap.SugaredLogger) *MetricsService {
 	return &MetricsService{
 		repo:   repo,

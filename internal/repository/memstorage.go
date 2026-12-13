@@ -15,17 +15,22 @@ type storageKey struct {
 	mType string
 }
 
+// MemStorage — потокобезопасное хранилище метрик в памяти процесса.
+// counter накапливается (увеличивается на дельту), gauge перезаписывается.
 type MemStorage struct {
 	metrics map[storageKey]models.Metrics
 	mu      sync.RWMutex
 }
 
+// NewMemStorage создаёт пустое хранилище в памяти.
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
 		metrics: make(map[storageKey]models.Metrics),
 	}
 }
 
+// Save сохраняет метрику: для gauge значение перезаписывается, для counter
+// увеличивается на переданную дельту. Перед сохранением метрика валидируется.
 func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -59,6 +64,7 @@ func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 	return nil
 }
 
+// Get возвращает метрику по имени и типу или ErrMetricNotFound.
 func (r *MemStorage) Get(ctx context.Context, id string, mType string) (models.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return models.Metrics{}, err
@@ -74,6 +80,7 @@ func (r *MemStorage) Get(ctx context.Context, id string, mType string) (models.M
 	return metric, nil
 }
 
+// List возвращает копию всех сохранённых метрик; порядок не определён.
 func (r *MemStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -89,6 +96,9 @@ func (r *MemStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	return metrics, nil
 }
 
+// SaveBatch применяет пакет метрик атомарно: сначала валидируются все
+// метрики, затем пакет применяется — counter увеличивается на дельту,
+// gauge перезаписывается. При ошибке хранилище остаётся нетронутым.
 func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err

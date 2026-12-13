@@ -7,6 +7,8 @@ import (
 	"sync"
 )
 
+// FileSink пишет события аудита в файл построчно в формате JSON Lines
+// (по одной JSON-строке на событие).
 type FileSink struct {
 	file    *os.File
 	encoder *json.Encoder
@@ -25,6 +27,8 @@ func NewFileSink(path string) (*FileSink, error) {
 	}, nil
 }
 
+// Sink дописывает событие в конец файла одной JSON-строкой.
+// Потокобезопасно.
 func (s *FileSink) Sink(event Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -34,6 +38,7 @@ func (s *FileSink) Sink(event Event) error {
 	return nil
 }
 
+// Close закрывает файл приёмника.
 func (s *FileSink) Close() error {
 	return s.file.Close()
 }

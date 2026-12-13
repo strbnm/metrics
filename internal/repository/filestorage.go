@@ -13,6 +13,10 @@ import (
 	"go.uber.org/zap"
 )
 
+// FileStorage — хранилище в памяти с выгрузкой в JSON-файл.
+// Наследует поведение MemStorage; при isSyncFlush == true данные сбрасываются
+// в файл после каждого Save/SaveBatch, иначе выгрузка выполняется извне
+// по таймеру (cmd/server) или явно вызовом Flush.
 type FileStorage struct {
 	*MemStorage
 	fileName    string
@@ -38,6 +42,8 @@ func NewFileStorage(fileName string, isSyncFlush, restore bool, logger *zap.Suga
 	return fileStorage
 }
 
+// Save сохраняет метрику в память и, если включена синхронная запись
+// (isSyncFlush), выгружает её в файл.
 func (r *FileStorage) Save(ctx context.Context, metric models.Metrics) error {
 	err := r.MemStorage.Save(ctx, metric)
 	if err != nil {
@@ -52,6 +58,8 @@ func (r *FileStorage) Save(ctx context.Context, metric models.Metrics) error {
 	return nil
 }
 
+// Load загружает метрики из JSON-файла, заменяя текущее содержимое памяти.
+// Отсутствующий или пустой файл ошибкой не считается.
 func (r *FileStorage) Load() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -83,6 +91,8 @@ func (r *FileStorage) Load() error {
 	return nil
 }
 
+// Flush атомарно выгружает все метрики в файл: запись во временный файл
+// и переименование (запись либо происходит целиком, либо не происходит).
 func (r *FileStorage) Flush(ctx context.Context) error {
 	listMetrics, err := r.MemStorage.List(ctx)
 	if err != nil {
@@ -108,6 +118,8 @@ func (r *FileStorage) Flush(ctx context.Context) error {
 	return nil
 }
 
+// SaveBatch применяет пакет метрик в память и, если включена синхронная
+// запись (isSyncFlush), выгружает его в файл.
 func (r *FileStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) error {
 	err := r.MemStorage.SaveBatch(ctx, metrics)
 	if err != nil {

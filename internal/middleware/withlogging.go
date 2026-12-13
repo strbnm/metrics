@@ -7,6 +7,8 @@ import (
 	"go.uber.org/zap"
 )
 
+// WithLogging возвращает middleware логирования HTTP-запросов: URI, метод,
+// статус ответа, длительность обработки и размер тела ответа.
 func WithLogging(log *zap.SugaredLogger) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		logFn := func(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,7 @@ const (
 	sinkTimeout = 5 * time.Second
 )
 
+// HTTPSink отправляет события аудита POST-запросом с JSON-телом на заданный URL.
 type HTTPSink struct {
 	client  *http.Client
 	url     string
@@ -22,6 +23,8 @@ type HTTPSink struct {
 	buf     bytes.Buffer
 }
 
+// NewHTTPSink создаёт отправителя событий на url;
+// таймаут одного запроса — sinkTimeout (5 секунд).
 func NewHTTPSink(url string) *HTTPSink {
 	return &HTTPSink{
 		client: &http.Client{Timeout: sinkTimeout},
@@ -29,6 +32,8 @@ func NewHTTPSink(url string) *HTTPSink {
 	}
 }
 
+// Sink отправляет событие POST-запросом; ответ с кодом 4xx/5xx считается
+// ошибкой доставки. Потокобезопасно.
 func (s *HTTPSink) Sink(event Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

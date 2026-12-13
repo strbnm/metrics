@@ -10,6 +10,13 @@ import (
 	models "github.com/strbnm/metrics/internal/model"
 )
 
+// Collector — сборщик метрик на стороне агента.
+//
+// По таймеру pollInterval опрашивает runtime- и system-метрики (два отдельных
+// сборщика), по таймеру reportInterval ставит их снапшоты в очередь отправки.
+// Пул из rateLimit воркеров доставляет батчи через sendFunc, переданный в
+// Start. Дельта PollCount вырезается из кумулятивного значения так, чтобы
+// интервалы отчётов не пересекались: не более одного runtime-батча «в полёте».
 type Collector struct {
 	rateLimit      int
 	pollInterval   time.Duration
@@ -31,6 +38,8 @@ type Collector struct {
 	wg        sync.WaitGroup
 }
 
+// NewCollector создаёт Collector: опрос метрик раз в pollInterval, отчёт
+// раз в reportInterval, не более rateLimit одновременных отправок.
 func NewCollector(pollInterval, reportInterval time.Duration, rateLimit int) *Collector {
 	c := &Collector{
 		pollInterval:   pollInterval,
@@ -112,6 +121,10 @@ func (c *Collector) worker(ctx context.Context, sendFunc func(ctx context.Contex
 	}
 }
 
+// Start запускает сбор и отправку метрик и блокируется до отмены ctx.
+// sendFunc доставляет батч на сервер; вызывается не более чем в rateLimit
+// горутинах одновременно. После отмены ctx дожидается завершения всех
+// горутин и возвращает nil.
 func (c *Collector) Start(ctx context.Context, sendFunc func(ctx context.Context, metrics []models.Metrics) error) error {
 	// Инициализируем пул воркеров: ровно rateLimit одновременных вызовов sendFunc
 	for w := 0; w < c.rateLimit; w++ {

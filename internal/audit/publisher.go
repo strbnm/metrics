@@ -1,3 +1,12 @@
+// Package audit реализует аудит сервера: публикацию событий о полученных
+// метриках (имена метрик + IP клиента) во внешние приёмники.
+//
+// Событие (Event) асинхронно рассылается всем подписанным приёмникам
+// (Sink): файлу в формате JSON Lines (FileSink) и/или HTTP-адресу
+// (HTTPSink). Приёмники включаются настройками сервера AUDIT_FILE
+// и AUDIT_URL (см. cmd/server); их отсутствие означает, что аудит отключён.
+// Издатель (AsyncPublisher) не блокирует обработку запросов: при
+// переполнении очереди события отбрасываются с записью в лог.
 package audit
 
 import (
@@ -8,9 +17,17 @@ import (
 
 // Sink — наблюдатель (приёмник аудита).
 type Sink interface {
+	// Sink обрабатывает одно событие аудита. Ошибка означает неудачную
+	// доставку: издатель залогирует её и продолжит работу.
 	Sink(event Event) error
 }
 
+// AsyncPublisher — асинхронный издатель событий аудита.
+//
+// Publish кладёт событие в буферизованный канал и не блокирует вызывающего;
+// пул воркеров (от minWorkers до maxWorkers, масштабируется по глубине
+// очереди) рассылает события всем подписанным Sink. При переполнении очереди
+// событие отбрасывается с записью в лог — аудит не замедляет основной поток.
 type AsyncPublisher struct {
 	mu     sync.Mutex
 	closed bool
@@ -28,6 +45,9 @@ type AsyncPublisher struct {
 	logger *zap.SugaredLogger
 }
 
+// NewAsyncPublisher создаёт издателя с очередью bufferSize и пулом воркеров
+// от minWorkers до maxWorkers, подписанным на sinks. Некорректные значения
+// параметров приводятся к минимально допустимым.
 func NewAsyncPublisher(bufferSize, minWorkers, maxWorkers int, logger *zap.SugaredLogger, sinks ...Sink) *AsyncPublisher {
 	if minWorkers < 1 {
 		minWorkers = 1

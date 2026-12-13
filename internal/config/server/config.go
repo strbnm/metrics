@@ -13,23 +13,41 @@ import (
 	"github.com/strbnm/metrics/internal/config/db"
 )
 
+// StoreConfig — настройки файлового хранилища сервера.
 type StoreConfig struct {
-	StoreInterval   time.Duration
+	// StoreInterval — интервал выгрузки метрик на диск;
+	// 0 означает синхронную запись после каждого обновления.
+	StoreInterval time.Duration
+	// FileStoragePath — путь к файлу хранилища.
 	FileStoragePath string
-	Restore         bool
+	// Restore — загружать ли метрики из файла при старте.
+	Restore bool
 }
 
+// AuditConfig — настройки аудита: приёмники событий включаются заданием
+// FilePath и/или URL; оба пустых — аудит отключён.
 type AuditConfig struct {
+	// FilePath — путь к файлу аудита (JSON Lines); пусто — приёмник отключён.
 	FilePath string
-	URL      string
+	// URL — адрес HTTP-приёмника аудита (POST с JSON-телом); пусто — отключён.
+	URL string
 }
 
+// Config — конфигурация сервера. Собирается из флагов командной строки
+// и переменных окружения (см. ParseFlags).
 type Config struct {
-	RunAddr        string
-	Store          StoreConfig
+	// RunAddr — адрес HTTP-сервера в формате host:port.
+	RunAddr string
+	// Store — настройки файлового хранилища.
+	Store StoreConfig
+	// DatabaseConfig — настройки подключения к PostgreSQL; непустой DSN
+	// делает БД хранилищем с наивысшим приоритетом.
 	DatabaseConfig db.DatabaseConfig
-	SignKey        string
-	Audit          AuditConfig
+	// SignKey — ключ подписи запросов/ответов HMAC-SHA256;
+	// пусто — подпись отключена.
+	SignKey string
+	// Audit — настройки аудита.
+	Audit AuditConfig
 }
 
 // NewServerConfig создаёт конфигурацию со значениями по умолчанию

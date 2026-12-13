@@ -11,6 +11,7 @@ type FieldError struct {
 	Message string `json:"message"`
 }
 
+// Error возвращает описание ошибки поля в формате `field "имя": сообщение`.
 func (e FieldError) Error() string {
 	return fmt.Sprintf("field %q: %s", e.Field, e.Message)
 }
@@ -20,6 +21,7 @@ type ValidationError struct {
 	Errors []FieldError
 }
 
+// Error объединяет описания всех ошибок полей через «; ».
 func (ve *ValidationError) Error() string {
 	msgs := make([]string, len(ve.Errors))
 	for i, e := range ve.Errors {

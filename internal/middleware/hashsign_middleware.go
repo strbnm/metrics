@@ -8,6 +8,8 @@ import (
 	"github.com/strbnm/metrics/internal/signer"
 )
 
+// HashHeader — имя заголовка, в котором передаётся подпись тела
+// (HMAC-SHA256 в hex-представлении). Совпадает с agent.HashHeader.
 const HashHeader = "Hash-Sha256"
 
 // signingWriter буферизует тело и статус, не отправляя их
@@ -36,6 +38,13 @@ func (sw *signingWriter) Write(b []byte) (int, error) {
 
 func (sw *signingWriter) Flush() {}
 
+// HashSign возвращает middleware проверки подписи запросов и подписи ответов
+// общим ключом key.
+//
+// Для POST-запросов с заголовком Hash-Sha256 подпись тела проверяется
+// (пустая или неверная подпись — ответ 400); запросы без этого заголовка
+// пропускаются без проверки. Ответы сервера буферизуются и подписываются
+// тем же заголовком. При пустом key middleware прозрачна.
 func HashSign(key string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
