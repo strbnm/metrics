@@ -119,7 +119,7 @@ func BenchmarkCompress(b *testing.B) {
 	data := compressPayload()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := compress.Compress(data); err != nil {
 			b.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func BenchmarkDecompress(b *testing.B) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		zr, err := compress.NewReader(bytes.NewReader(data))
 		if err != nil {
 			b.Fatal(err)
@@ -154,7 +154,7 @@ func BenchmarkSign(b *testing.B) {
 	const key = "bench-key"
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		signer.Sign(payload, key)
 	}
 }
@@ -165,7 +165,7 @@ func BenchmarkVerify(b *testing.B) {
 	sig := signer.Sign(payload, key)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if !signer.Verify(payload, key, sig) {
 			b.Fatal("подпись должна быть валидной")
 		}
@@ -178,7 +178,7 @@ func BenchmarkMetricsUnmarshalJSON(b *testing.B) {
 	data := []byte(`{"id":"Alloc","type":"gauge","value":1.000001}`)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var m models.Metrics
 		if err := m.UnmarshalJSON(data); err != nil {
 			b.Fatal(err)
@@ -190,7 +190,7 @@ func BenchmarkMetricsMarshalJSON(b *testing.B) {
 	m := gauge("Alloc", 1.000001)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := json.Marshal(m); err != nil {
 			b.Fatal(err)
 		}
@@ -205,7 +205,7 @@ func BenchmarkMemStorage_Save(b *testing.B) {
 	m := gauge("BenchGauge", 1.0)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if err := storage.Save(ctx, m); err != nil {
 			b.Fatal(err)
 		}
@@ -217,7 +217,7 @@ func BenchmarkMemStorage_Get(b *testing.B) {
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := storage.Get(ctx, "Gauge_10", models.Gauge); err != nil {
 			b.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func BenchmarkMemStorage_List(b *testing.B) {
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := storage.List(ctx); err != nil {
 			b.Fatal(err)
 		}
@@ -245,7 +245,7 @@ func BenchmarkMemStorage_SaveBatch(b *testing.B) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if err := storage.SaveBatch(ctx, batch); err != nil {
 			b.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func BenchmarkListAllMetricsHandler(b *testing.B) {
 	r := newBenchRouter()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 		if w.Code != http.StatusOK {
@@ -272,7 +272,7 @@ func BenchmarkUpdateJSONHandler(b *testing.B) {
 	body := []byte(`{"type":"gauge","id":"Alloc","value":1.000001}`)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/update", bytes.NewReader(body)))
 		if w.Code != http.StatusOK {
@@ -286,7 +286,7 @@ func BenchmarkUpdateBatchJSONHandler(b *testing.B) {
 	payload := batchJSON()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/updates", bytes.NewReader(payload)))
 		if w.Code != http.StatusOK {
@@ -305,7 +305,7 @@ func BenchmarkUpdateJSONHandlerGzip(b *testing.B) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		req := httptest.NewRequest(http.MethodPost, "/update", bytes.NewReader(body))
 		req.Header.Set("Content-Encoding", "gzip")
 		req.Header.Set("Accept-Encoding", "identity") // ответ без сжатия — изолируем декомпрессию
@@ -324,7 +324,7 @@ func BenchmarkListAllMetricsHandlerGzip(b *testing.B) {
 	r := newBenchRouter()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 

@@ -53,12 +53,14 @@ git fetch template && git checkout template/v2 .github
 go test ./internal/benchmarks -run=^$ -bench=. -benchmem -benchtime=100x
 ```
 
-Снятие профиля памяти:
+Снятие профиля памяти (результат — в `result.pprof`):
 
 ```bash
 go test ./internal/benchmarks -run=^$ -bench=. -benchtime=100x \
-    -memprofile=profiles/base.pprof
+    -memprofile=profiles/result.pprof
 ```
+
+Внимание: `profiles/base.pprof` — неизменяемый до-оптимизационный базовый профиль, дифф считается от него.
 
 ### Анализ базового профиля (profiles/base.pprof)
 
@@ -83,50 +85,57 @@ go test ./internal/benchmarks -run=^$ -bench=. -benchtime=100x \
 File: benchmarks.test
 Type: alloc_space
 Time: 2026-12-11 23:13:30 MSK
-Showing nodes accounting for -211.63MB, 89.37% of 236.81MB total
-Dropped 72 nodes (cum <= 1.18MB)
+Showing nodes accounting for -216.40MB, 91.38% of 236.81MB total
+Dropped 66 nodes (cum <= 1.18MB)
+Showing top 30 nodes out of 44
       flat  flat%   sum%        cum   cum%
-  -74.42MB 31.43% 31.43%   -74.42MB 31.43%  compress/flate.newFastEnc (inline)
-  -70.60MB 29.81% 61.24%   -70.60MB 29.81%  compress/flate.(*fastGen).addBlock
-  -49.91MB 21.08% 82.32%  -134.91MB 56.97%  compress/flate.NewWriter (inline)
-   -9.57MB  4.04% 86.36%      -85MB 35.89%  compress/flate.(*compressor).init
-   -3.56MB  1.50% 87.87%    -3.56MB  1.50%  github.com/strbnm/metrics/internal/repository.(*MemStorage).SaveBatch
-   -2.06MB  0.87% 88.74%    -2.06MB  0.87%  compress/flate.(*dictDecoder).init (inline)
-    2.01MB  0.85% 87.89%     2.01MB  0.85%  github.com/strbnm/metrics/internal/repository.(*MemStorage).List
-   -1.50MB  0.63% 88.52%    -1.50MB  0.63%  strings.(*Builder).WriteString (inline)
-      -1MB  0.42% 88.95%    -3.07MB  1.30%  compress/flate.NewReader
-      -1MB  0.42% 89.37%    -2.50MB  1.06%  github.com/strbnm/metrics/internal/handler.generateMetricsText
-         0     0% 89.37%   -70.10MB 29.60%  compress/flate.(*Writer).Close (inline)
-         0     0% 89.37%   -70.10MB 29.60%  compress/flate.(*compressor).close
-         0     0% 89.37%   -70.10MB 29.60%  compress/flate.(*compressor).deflateFast
-         0     0% 89.37%   -70.60MB 29.81%  compress/flate.(*fastEncL6).encode
-         0     0% 89.37%    -4.07MB  1.72%  compress/gzip.(*Reader).Reset
-         0     0% 89.37%    -3.07MB  1.30%  compress/gzip.(*Reader).readHeader
-         0     0% 89.37%   -70.10MB 29.60%  compress/gzip.(*Writer).Close
-         0     0% 89.37%  -134.91MB 56.97%  compress/gzip.(*Writer).Write
-         0     0% 89.37%    -8.70MB  3.67%  compress/gzip.NewReader (inline)
-         0     0% 89.37%  -114.76MB 48.46%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
-         0     0% 89.37%   -76.53MB 32.31%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
-         0     0% 89.37%   -95.88MB 40.49%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkCompress
-         0     0% 89.37%    -1.17MB  0.49%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkDecompress
-         0     0% 89.37%  -109.15MB 46.09%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkListAllMetricsHandlerGzip
+  -77.28MB 32.63% 32.63%   -77.28MB 32.63%  compress/flate.newFastEnc (inline)
+  -71.95MB 30.38% 63.02%   -71.95MB 30.38%  compress/flate.(*fastGen).addBlock
+  -49.91MB 21.08% 84.09%  -138.31MB 58.40%  compress/flate.NewWriter (inline)
+  -10.11MB  4.27% 88.36%   -88.39MB 37.33%  compress/flate.(*compressor).init
+   -3.56MB  1.50% 89.87%    -3.56MB  1.50%  github.com/strbnm/metrics/internal/repository.(*MemStorage).SaveBatch
+   -3.09MB  1.31% 91.17%    -3.09MB  1.31%  compress/flate.(*dictDecoder).init (inline)
+    3.02MB  1.27% 89.90%     3.02MB  1.27%  github.com/strbnm/metrics/internal/repository.(*MemStorage).List
+   -2.51MB  1.06% 90.96%    -2.51MB  1.06%  bufio.NewReaderSize (inline)
+    1.50MB  0.64% 90.32%     1.50MB  0.64%  internal/bytealg.MakeNoZero
+   -1.50MB  0.63% 90.96%    -1.50MB  0.63%  strings.(*Builder).WriteString (inline)
+      -1MB  0.42% 91.38%    -4.10MB  1.73%  compress/flate.NewReader
+         0     0% 91.38%    -2.51MB  1.06%  bufio.NewReader (inline)
+         0     0% 91.38%   -71.28MB 30.10%  compress/flate.(*Writer).Close (inline)
+         0     0% 91.38%   -71.28MB 30.10%  compress/flate.(*compressor).close
+         0     0% 91.38%   -71.28MB 30.10%  compress/flate.(*compressor).deflateFast
+         0     0% 91.38%   -71.95MB 30.38%  compress/flate.(*fastEncL6).encode
+         0     0% 91.38%    -5.10MB  2.15%  compress/gzip.(*Reader).Reset
+         0     0% 91.38%    -4.10MB  1.73%  compress/gzip.(*Reader).readHeader
+         0     0% 91.38%   -71.28MB 30.10%  compress/gzip.(*Writer).Close
+         0     0% 91.38%  -138.31MB 58.40%  compress/gzip.(*Writer).Write
+         0     0% 91.38%    -8.70MB  3.67%  compress/gzip.NewReader (inline)
+         0     0% 91.38%  -112.53MB 47.52%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0% 91.38%   -73.63MB 31.09%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0% 91.38%   -97.94MB 41.36%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkCompress
+         0     0% 91.38%    -1.49MB  0.63%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkListAllMetricsHandler
+         0     0% 91.38%  -108.42MB 45.78%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkListAllMetricsHandlerGzip
+         0     0% 91.38%    -2.55MB  1.08%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkMemStorage_SaveBatch
+         0     0% 91.38%     1.49MB  0.63%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkUpdateBatchJSONHandler
+         0     0% 91.38%    -7.31MB  3.09%  github.com/strbnm/metrics/internal/benchmarks.BenchmarkUpdateJSONHandlerGzip
+         0     0% 91.38%  -100.16MB 42.29%  github.com/strbnm/metrics/internal/compress.Compress
 ```
 
-Отрицательные значения — потребление памяти уменьшилось. Положительные `+2.01MB` у `MemStorage.List` — артефакт атрибуции аллокаций при изменении решений инлайнера: сам бенчмарк `List` идентичен в обоих профилях (6528 B/op, 1 alloc/op).
+Отрицательные значения — потребление памяти уменьшилось. Положительные значения — артефакты атрибуции аллокаций при изменении решений инлайнера, а не регрессии: `MemStorage.List` (+3.02MB) по метрикам на операцию идентичен (6 528 B/op, 1 alloc/op в свежем прогоне), `UpdateBatchJSONHandler` (+1.49MB) — те же 11 183 B/op, что и в исходном прогоне, `bytealg.MakeNoZero` (+1.50MB) — смещение атрибуции внутренних буферов стандартной библиотеки.
 
 ### Бенчмарки до/после (benchmem, benchtime=100x)
 
 | Бенчмарк | B/op было → стало | allocs/op было → стало | ns/op было → стало |
 |---|---|---|---|
-| BenchmarkCompress | 1 076 793 → 12 364 (87×) | 18 → 2 | 90 352 → 10 925 (8×) |
-| BenchmarkMemStorage_SaveBatch | 22 437 → 272 (82×) | 24 → 0 | 4 332 → 547 (8×) |
-| BenchmarkMemStorage_Save | 16 → 0 | 1 → 0 | 51 → 43 |
-| BenchmarkListAllMetricsHandler | 27 100 → 18 820 (1.4×) | 463 → 63 (7×) | 22 863 → 18 067 (1.3×) |
-| BenchmarkListAllMetricsHandlerGzip | 1 104 975 → 29 392 (38×) | 485 → 69 (7×) | 108 877 → 28 510 (3.8×) |
-| BenchmarkUpdateJSONHandlerGzip | 53 106 → 12 461 (4.3×) | 42 → 37 | 6 185 → 5 603 |
-| BenchmarkUpdateBatchJSONHandler | 22 311 → 11 183 (2×) | 89 → 75 | 11 266 → 9 018 |
-| BenchmarkUpdateJSONHandler | 7 335 → 7 320 | 31 → 30 | 2 216 → 2 472 |
-| BenchmarkDecompress (эталон) | 41 356 → 41 520 | 6 → 6 | 10 840 → 10 675 |
+| BenchmarkCompress | 1 076 793 → 12 412 (87×) | 18 → 2 | 90 352 → 12 399 (7×) |
+| BenchmarkMemStorage_SaveBatch | 22 437 → 272 (82×) | 24 → 0 | 4 332 → 651 (7×) |
+| BenchmarkMemStorage_Save | 16 → 0 | 1 → 0 | 51 → 51 |
+| BenchmarkListAllMetricsHandler | 27 100 → 18 820 (1.4×) | 463 → 63 (7×) | 22 863 → 17 245 (1.3×) |
+| BenchmarkListAllMetricsHandlerGzip | 1 104 975 → 29 391 (38×) | 485 → 69 (7×) | 108 877 → 28 909 (3.8×) |
+| BenchmarkUpdateJSONHandlerGzip | 53 106 → 12 352 (4.3×) | 42 → 37 | 6 185 → 3 885 (1.6×) |
+| BenchmarkUpdateBatchJSONHandler | 22 311 → 11 183 (2×) | 89 → 75 | 11 266 → 9 040 |
+| BenchmarkUpdateJSONHandler | 7 335 → 7 323 | 31 → 30 | 2 216 → 2 954 |
+| BenchmarkDecompress (эталон) | 41 356 → 41 396 | 6 → 6 | 10 840 → 12 097 |
 | BenchmarkSign / Verify (эталон) | 656 → 656 | 9 → 9 | без изменений |
 
 Бенчмарки `Decompress`, `Sign`, `Verify`, `MetricsUnmarshalJSON`, `MetricsMarshalJSON` показаны как эталонные: их код не менялся, значения остались на уровне базового профиля.
