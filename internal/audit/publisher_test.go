@@ -32,11 +32,13 @@ func (failingSink) Sink(event Event) error {
 	return errSinkFailed
 }
 
-// gatedSink блокирует вызвавший воркер, пока не открыт gate —
-// позволяет контролировать наполнение очереди издателя в тесте.
+// gatedSink блокирует вызвавшую горутину, пока не открыт gate —
+// имитирует медленный приёмник. Первые элементы Metrics обработанных
+// событий складывает в seen.
 type gatedSink struct {
 	gate    chan struct{}
 	started chan struct{}
+	seen    chan string
 }
 
 func (s *gatedSink) Sink(event Event) error {
@@ -45,6 +47,10 @@ func (s *gatedSink) Sink(event Event) error {
 	default:
 	}
 	<-s.gate
+	select {
+	case s.seen <- event.Metrics[0]:
+	default:
+	}
 	return nil
 }
 
@@ -137,40 +143,56 @@ func TestAsyncPublisher_NoSinks(t *testing.T) {
 }
 
 func TestAsyncPublisher_DropsEventWhenQueueIsFull(t *testing.T) {
-	// Первый приёмник блокирует воркер, пока gate не закрыт
+	// Медленный приёмник блокирует свою горутину, пока gate не закрыт;
+	// быстрый (background) доставляет события без задержек
 	gate := make(chan struct{})
 	started := make(chan struct{}, 1)
+	seen := make(chan string, 4)
 	background := newRecordingSink()
 
 	p := NewAsyncPublisher(1, 1, 1, zap.NewNop().Sugar(),
-		&gatedSink{gate: gate, started: started}, background)
+		&gatedSink{gate: gate, started: started, seen: seen}, background)
 	defer p.Stop()
 
 	p.Publish(NewEvent([]string{"first"}, "127.0.0.1"))
 
-	// Ждём, пока воркер заберёт событие из очереди и застрянет в Sink
+	// Ждём, пока горутина медленного приёмника заберёт событие из своего
+	// канала и застрянет в Sink: его личный канал опустел
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
-		t.Fatal("воркер не начал обработку события")
+		t.Fatal("медленный приёмник не начал обработку события")
 	}
 
-	// Очередь (размер 1) заполнена вторым событием
+	// Личный канал медленного приёмника (размер 1) занимает второе событие
 	p.Publish(NewEvent([]string{"second"}, "127.0.0.1"))
-	// Третье событие не помещается и дропается
+	// Третье в него уже не помещается и дропается — только для медленного
 	p.Publish(NewEvent([]string{"third"}, "127.0.0.1"))
 
-	close(gate) // отпускаем воркер
+	close(gate) // отпускаем медленный приёмник
 
-	// В рабочий приёмник должны попасть ровно first и second, по порядку
-	var metrics []string
-	for i := 0; i < 2; i++ {
+	// Быстрый приёмник получил все три события, несмотря на застрявший
+	// медленный: приёмники не зависят друг от друга по скорости
+	var fast []string
+	for i := 0; i < 3; i++ {
 		select {
 		case got := <-background.events:
-			metrics = append(metrics, got.Metrics...)
+			fast = append(fast, got.Metrics...)
 		case <-time.After(2 * time.Second):
-			t.Fatal("доставлено меньше событий, чем ожидалось")
+			t.Fatal("быстрому приёмнику доставлено меньше трёх событий")
 		}
 	}
-	assert.Equal(t, []string{"first", "second"}, metrics)
+	assert.Equal(t, []string{"first", "second", "third"}, fast)
+
+	// Медленный приёмник получил ровно first и second
+	var slow []string
+	for i := 0; i < 2; i++ {
+		select {
+		case m := <-seen:
+			slow = append(slow, m)
+		case <-time.After(2 * time.Second):
+			t.Fatal("медленному приёмнику доставлено меньше двух событий")
+		}
+	}
+	assert.Equal(t, []string{"first", "second"}, slow)
 }

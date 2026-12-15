@@ -5,11 +5,14 @@
 // (Sink): файлу в формате JSON Lines (FileSink) и/или HTTP-адресу
 // (HTTPSink). Приёмники включаются настройками сервера AUDIT_FILE
 // и AUDIT_URL (см. cmd/server); их отсутствие означает, что аудит отключён.
-// Издатель (AsyncPublisher) не блокирует обработку запросов: при
-// переполнении очереди события отбрасываются с записью в лог.
+// У каждого приёмника личный канал и горутина, поэтому медленный приёмник
+// не задерживает остальные. Издатель (AsyncPublisher) не блокирует
+// обработку запросов: при переполнении очереди события отбрасываются
+// с записью в лог.
 package audit
 
 import (
+	"fmt"
 	"sync"
 
 	"go.uber.org/zap"
@@ -22,26 +25,38 @@ type Sink interface {
 	Sink(event Event) error
 }
 
+// sinkConsumer — приёмник с личным каналом: горутина-потребитель доставляет
+// попавшие в канал события только в свой Sink.
+type sinkConsumer struct {
+	sink Sink
+	ch   chan Event
+}
+
 // AsyncPublisher — асинхронный издатель событий аудита.
 //
-// Publish кладёт событие в буферизованный канал и не блокирует вызывающего;
-// пул воркеров (от minWorkers до maxWorkers, масштабируется по глубине
-// очереди) рассылает события всем подписанным Sink. При переполнении очереди
-// событие отбрасывается с записью в лог — аудит не замедляет основной поток.
+// Publish кладёт событие в общую очередь и не блокирует вызывающего. Пул
+// воркеров (от minWorkers до maxWorkers, масштабируется по глубине очереди)
+// раскладывает события по личным каналам приёмников; у каждого Sink своя
+// горутина-потребитель. Медленный приёмник (например, HTTPSink с таймаутом)
+// заполняет только свой канал и не задерживает остальные: при переполнении
+// личного канала событие отбрасывается для этого приёмника, остальные
+// продолжают работать в своём темпе. При переполнении общей очереди событие
+// отбрасывается целиком — аудит не замедляет основной поток.
 type AsyncPublisher struct {
 	mu     sync.Mutex
 	closed bool
 	ch     chan Event
 
-	sinks   []Sink
-	workers map[int]chan struct{} // id воркера -> его канал остановки
-	nextID  int
+	consumers []*sinkConsumer       // по одному на каждый Sink
+	workers   map[int]chan struct{} // id воркера -> его канал остановки
+	nextID    int
 
 	minWorkers     int
 	maxWorkers     int
 	scaleThreshold int // глубина очереди, при которой добавляем воркера
 
-	wg     sync.WaitGroup
+	wg     sync.WaitGroup // воркеры распределения
+	sinkWG sync.WaitGroup // горутины-потребители приёмников
 	logger *zap.SugaredLogger
 }
 
@@ -61,13 +76,22 @@ func NewAsyncPublisher(bufferSize, minWorkers, maxWorkers int, logger *zap.Sugar
 
 	p := &AsyncPublisher{
 		ch:             make(chan Event, bufferSize),
-		sinks:          sinks,
 		workers:        make(map[int]chan struct{}),
 		minWorkers:     minWorkers,
 		maxWorkers:     maxWorkers,
 		scaleThreshold: max(bufferSize/2, 1),
 		logger:         logger,
 	}
+
+	// Личный канал и горутина на каждый приёмник: приёмники изолированы
+	// друг от друга по скорости доставки
+	for _, s := range sinks {
+		c := &sinkConsumer{sink: s, ch: make(chan Event, bufferSize)}
+		p.consumers = append(p.consumers, c)
+		p.sinkWG.Add(1)
+		go p.consume(c)
+	}
+
 	// Запускаем базовый набор воркеров
 	for i := 0; i < minWorkers; i++ {
 		p.spawnWorker()
@@ -96,7 +120,7 @@ func (p *AsyncPublisher) worker(id int, stop chan struct{}) {
 				// канал закрыт и очередь слита — выходим
 				return
 			}
-			p.dispatch(event)
+			p.distribute(event)
 
 			if p.tryScaleDown(id) {
 				return
@@ -168,15 +192,34 @@ func (p *AsyncPublisher) Publish(event Event) {
 	}
 }
 
-func (p *AsyncPublisher) dispatch(event Event) {
-	for _, s := range p.sinks {
-		if err := s.Sink(event); err != nil {
-			p.logger.Errorw("audit sink failed", "error", err)
+// distribute раскладывает событие по личным каналам приёмников и не
+// блокирует воркера: если канал приёмника переполнен, событие отбрасывается
+// для него одного, а остальные приёмники продолжают работать в своём темпе.
+func (p *AsyncPublisher) distribute(event Event) {
+	for _, c := range p.consumers {
+		select {
+		case c.ch <- event:
+		default:
+			p.logger.Warnw("audit sink queue is full, event dropped",
+				"sink", fmt.Sprintf("%T", c.sink), "metrics", event.Metrics)
 		}
 	}
 }
 
-// Stop прекращает приём событий, дожидается слива очереди и выхода воркеров.
+// consume доставляет события из личного канала приёмника до его закрытия.
+// Выполняется в отдельной горутине на каждый Sink.
+func (p *AsyncPublisher) consume(c *sinkConsumer) {
+	defer p.sinkWG.Done()
+	for event := range c.ch {
+		if err := c.sink.Sink(event); err != nil {
+			p.logger.Errorw("audit sink failed",
+				"sink", fmt.Sprintf("%T", c.sink), "error", err)
+		}
+	}
+}
+
+// Stop прекращает приём событий, дожидается распределения оставшейся общей
+// очереди и доставки всех событий приёмниками.
 func (p *AsyncPublisher) Stop() {
 	p.mu.Lock()
 	if !p.closed {
@@ -185,5 +228,12 @@ func (p *AsyncPublisher) Stop() {
 	}
 	p.mu.Unlock()
 
-	p.wg.Wait()
+	p.wg.Wait() // воркеры разложили всё из общей очереди
+
+	// Общая очередь пуста: закрываем личные каналы — горутины приёмников
+	// дочитывают остатки и завершаются
+	for _, c := range p.consumers {
+		close(c.ch)
+	}
+	p.sinkWG.Wait()
 }
