@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 // Тесты HTTPSink используют synctest.Test: паузы ретраев идут в виртуальном
@@ -52,7 +53,8 @@ func TestHTTPSink_SendsEvent(t *testing.T) {
 	defer srv.Close()
 
 	synctest.Test(t, func(t *testing.T) {
-		sink := NewHTTPSink(srv.URL)
+		testLogger := zap.NewNop().Sugar()
+		sink := NewHTTPSink(srv.URL, testLogger)
 		defer sink.client.CloseIdleConnections()
 
 		ev := NewEvent([]string{"Alloc", "Frees"}, "192.168.0.42")
@@ -78,7 +80,8 @@ func TestHTTPSink_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	synctest.Test(t, func(t *testing.T) {
-		sink := NewHTTPSink(srv.URL)
+		testLogger := zap.NewNop().Sugar()
+		sink := NewHTTPSink(srv.URL, testLogger)
 		defer sink.client.CloseIdleConnections()
 
 		err := sink.Sink(NewEvent([]string{"Alloc"}, "127.0.0.1"))
@@ -96,7 +99,8 @@ func TestHTTPSink_UnreachableServer(t *testing.T) {
 		url := srv.URL
 		srv.Close()
 
-		sink := NewHTTPSink(url)
+		testLogger := zap.NewNop().Sugar()
+		sink := NewHTTPSink(url, testLogger)
 		assert.Error(t, sink.Sink(NewEvent([]string{"Alloc"}, "127.0.0.1")))
 	})
 }
@@ -120,7 +124,8 @@ func TestHTTPSink_RetriesOnNetworkError(t *testing.T) {
 	defer srv.Close()
 
 	synctest.Test(t, func(t *testing.T) {
-		sink := NewHTTPSink(srv.URL)
+		testLogger := zap.NewNop().Sugar()
+		sink := NewHTTPSink(srv.URL, testLogger)
 		defer sink.client.CloseIdleConnections()
 
 		// Кратковременный сбой пережит: событие доставлено со второй

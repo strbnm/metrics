@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/strbnm/metrics/internal/retry"
+	"go.uber.org/zap"
 )
 
 const (
@@ -26,14 +27,16 @@ const (
 type HTTPSink struct {
 	client *http.Client
 	url    string
+	logger *zap.SugaredLogger
 }
 
 // NewHTTPSink создаёт отправителя событий на url; таймаут одного запроса —
 // sinkTimeout, суммарный бюджет на событие — sinkMaxTotalTime.
-func NewHTTPSink(url string) *HTTPSink {
+func NewHTTPSink(url string, logger *zap.SugaredLogger) *HTTPSink {
 	return &HTTPSink{
 		client: &http.Client{Timeout: sinkTimeout},
 		url:    url,
+		logger: logger,
 	}
 }
 
@@ -55,7 +58,7 @@ func (s *HTTPSink) Sink(event Event) error {
 	ctx, cancel := context.WithTimeout(context.Background(), sinkMaxTotalTime)
 	defer cancel()
 
-	return retry.Do(ctx, nil, func() error {
+	return retry.Do(ctx, s.logger, func() error {
 		// Запрос собирается на каждую попытку: тело читается из нового
 		// ридера, а ctx к моменту повтора может быть уже исчерпан
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))

@@ -238,7 +238,7 @@ func newAuditor(
 	}
 
 	if cfg.Audit.URL != "" {
-		sinks = append(sinks, audit.NewHTTPSink(cfg.Audit.URL))
+		sinks = append(sinks, audit.NewHTTPSink(cfg.Audit.URL, appLogger))
 	}
 
 	if len(sinks) == 0 {
