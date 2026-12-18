@@ -21,6 +21,7 @@ const (
 // PostgresErrorClassifier классификатор ошибок PostgreSQL
 type PostgresErrorClassifier struct{}
 
+// NewPostgresErrorClassifier создаёт классификатор ошибок PostgreSQL.
 func NewPostgresErrorClassifier() *PostgresErrorClassifier {
 	return &PostgresErrorClassifier{}
 }
@@ -40,6 +41,11 @@ func (c *PostgresErrorClassifier) Classify(err error) PGErrorClassification {
 	return NonRetriable
 }
 
+// ClassifyPgError классифицирует ошибку по SQL-коду (SQLSTATE): ошибки
+// соединения (класс 08), откатов транзакций (класс 40: serialization
+// failure, deadlock) и 57P03 (cannot connect now) считаются retriable;
+// ошибки данных (класс 22), нарушения ограничений (класс 23), синтаксические
+// (класс 42) и все прочие — non-retriable.
 func ClassifyPgError(pgErr *pgconn.PgError) PGErrorClassification {
 	// Коды ошибок PostgreSQL: https://www.postgresql.org/docs/current/errcodes-appendix.html
 

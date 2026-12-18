@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -12,17 +13,41 @@ import (
 	"github.com/strbnm/metrics/internal/config/db"
 )
 
+// StoreConfig — настройки файлового хранилища сервера.
 type StoreConfig struct {
-	StoreInterval   time.Duration
+	// StoreInterval — интервал выгрузки метрик на диск;
+	// 0 означает синхронную запись после каждого обновления.
+	StoreInterval time.Duration
+	// FileStoragePath — путь к файлу хранилища.
 	FileStoragePath string
-	Restore         bool
+	// Restore — загружать ли метрики из файла при старте.
+	Restore bool
 }
 
+// AuditConfig — настройки аудита: приёмники событий включаются заданием
+// FilePath и/или URL; оба пустых — аудит отключён.
+type AuditConfig struct {
+	// FilePath — путь к файлу аудита (JSON Lines); пусто — приёмник отключён.
+	FilePath string
+	// URL — адрес HTTP-приёмника аудита (POST с JSON-телом); пусто — отключён.
+	URL string
+}
+
+// Config — конфигурация сервера. Собирается из флагов командной строки
+// и переменных окружения (см. ParseFlags).
 type Config struct {
-	RunAddr        string
-	Store          StoreConfig
+	// RunAddr — адрес HTTP-сервера в формате host:port.
+	RunAddr string
+	// Store — настройки файлового хранилища.
+	Store StoreConfig
+	// DatabaseConfig — настройки подключения к PostgreSQL; непустой DSN
+	// делает БД хранилищем с наивысшим приоритетом.
 	DatabaseConfig db.DatabaseConfig
-	SignKey        string
+	// SignKey — ключ подписи запросов/ответов HMAC-SHA256;
+	// пусто — подпись отключена.
+	SignKey string
+	// Audit — настройки аудита.
+	Audit AuditConfig
 }
 
 // NewServerConfig создаёт конфигурацию со значениями по умолчанию
@@ -35,6 +60,7 @@ func NewServerConfig() *Config {
 			Restore:         true,
 		},
 		DatabaseConfig: db.DatabaseConfig{},
+		Audit:          AuditConfig{},
 	}
 }
 
@@ -51,6 +77,9 @@ func ParseFlags() (*Config, error) {
 		"time interval between write data on disk in seconds")
 
 	flag.StringVar(&cfg.SignKey, "k", cfg.SignKey, "key for check sign request data and sign response data")
+
+	flag.StringVar(&cfg.Audit.FilePath, "audit-file", cfg.Audit.FilePath, "file path to store audit data")
+	flag.StringVar(&cfg.Audit.URL, "audit-url", cfg.Audit.URL, "URL for send audit data")
 
 	flag.Parse()
 
@@ -89,6 +118,14 @@ func ParseFlags() (*Config, error) {
 		cfg.SignKey = strings.TrimSpace(envSignKey)
 	}
 
+	if envAuditFilePath, ok := os.LookupEnv("AUDIT_FILE"); ok && envAuditFilePath != "" {
+		cfg.Audit.FilePath = strings.TrimSpace(envAuditFilePath)
+	}
+
+	if envAuditURL, ok := os.LookupEnv("AUDIT_URL"); ok && envAuditURL != "" {
+		cfg.Audit.URL = strings.TrimSpace(envAuditURL)
+	}
+
 	// Валидируем RunAddr
 	if err := validateRunAddr(cfg.RunAddr); err != nil {
 		return nil, err
@@ -96,6 +133,11 @@ func ParseFlags() (*Config, error) {
 
 	// Валидируем Store.StoreInterval
 	if err := validateAndApplyInterval(cfg, *storeInterval); err != nil {
+		return nil, err
+	}
+
+	// Валидируем Audit.URL
+	if err := validateAuditURL(cfg.Audit.URL); err != nil {
 		return nil, err
 	}
 
@@ -134,5 +176,22 @@ func validateAndApplyInterval(cfg *Config, intervalSec int64) error {
 
 	cfg.Store.StoreInterval = time.Duration(intervalSec) * time.Second
 
+	return nil
+}
+
+func validateAuditURL(raw string) error {
+	if raw == "" {
+		return nil // аудит отключён — проверять нечего
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid audit URL %q: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("audit URL %q must have http/https scheme", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("audit URL %q must contain a host", raw)
+	}
 	return nil
 }

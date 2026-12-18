@@ -9,6 +9,9 @@ import (
 	"github.com/strbnm/metrics/internal/config/db"
 )
 
+// NewPostgresConnection открывает соединение к PostgreSQL с параметрами пула
+// из cfg и проверяет его доступность ping'ом с таймаутом 3 с. При неудачном
+// ping соединение закрывается и возвращается ошибка.
 func NewPostgresConnection(cfg *db.DatabaseConfig) (*sql.DB, error) {
 	db, err := sql.Open("pgx", cfg.DatabaseDSN)
 	if err != nil {

@@ -9,22 +9,33 @@ import (
 	"time"
 )
 
+// CollectorConfig — параметры сбора и отправки метрик агентом.
 type CollectorConfig struct {
-	PollInterval   time.Duration
+	// PollInterval — период опроса метрик.
+	PollInterval time.Duration
+	// ReportInterval — период отправки отчёта на сервер.
 	ReportInterval time.Duration
-	RateLimit      int
+	// RateLimit — максимальное число одновременных исходящих запросов.
+	RateLimit int
 }
 
+// ServerConfig — адрес сервера и ключ подписи.
 type ServerConfig struct {
-	Schema     string
+	// Schema — схема URL сервера (http или https).
+	Schema string
+	// ServerAddr — адрес сервера в формате host:port.
 	ServerAddr string
-	SignKey    string
+	// SignKey — ключ подписи HMAC-SHA256; пусто — подпись не отправляется.
+	SignKey string
 }
 
+// ServerURL возвращает базовый URL сервера в виде schema://addr.
 func (cfg *ServerConfig) ServerURL() string {
 	return cfg.Schema + "://" + cfg.ServerAddr
 }
 
+// Config — конфигурация агента. Собирается из флагов командной строки
+// и переменных окружения (см. ParseFlags).
 type Config struct {
 	ServerConfig    ServerConfig
 	CollectorConfig CollectorConfig

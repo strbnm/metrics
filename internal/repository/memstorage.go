@@ -7,17 +7,30 @@ import (
 	models "github.com/strbnm/metrics/internal/model"
 )
 
+// storageKey — составной ключ метрики в хранилище. Структура вместо
+// склеенной строки «id+mType» исключает аллокацию конкатенации
+// на каждой операции Save/Get/SaveBatch.
+type storageKey struct {
+	id    string
+	mType string
+}
+
+// MemStorage — потокобезопасное хранилище метрик в памяти процесса.
+// counter накапливается (увеличивается на дельту), gauge перезаписывается.
 type MemStorage struct {
-	metrics map[string]models.Metrics
+	metrics map[storageKey]models.Metrics
 	mu      sync.RWMutex
 }
 
+// NewMemStorage создаёт пустое хранилище в памяти.
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
-		metrics: make(map[string]models.Metrics),
+		metrics: make(map[storageKey]models.Metrics),
 	}
 }
 
+// Save сохраняет метрику: для gauge значение перезаписывается, для counter
+// увеличивается на переданную дельту. Перед сохранением метрика валидируется.
 func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -30,7 +43,7 @@ func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 		return err
 	}
 
-	key := buildKey(metric.ID, metric.MType)
+	key := storageKey{id: metric.ID, mType: metric.MType}
 	switch metric.MType {
 	case models.Gauge:
 		r.metrics[key] = metric
@@ -51,6 +64,7 @@ func (r *MemStorage) Save(ctx context.Context, metric models.Metrics) error {
 	return nil
 }
 
+// Get возвращает метрику по имени и типу или ErrMetricNotFound.
 func (r *MemStorage) Get(ctx context.Context, id string, mType string) (models.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return models.Metrics{}, err
@@ -59,14 +73,14 @@ func (r *MemStorage) Get(ctx context.Context, id string, mType string) (models.M
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	key := buildKey(id, mType)
-	metric, ok := r.metrics[key]
+	metric, ok := r.metrics[storageKey{id: id, mType: mType}]
 	if !ok {
 		return models.Metrics{}, ErrMetricNotFound
 	}
 	return metric, nil
 }
 
+// List возвращает копию всех сохранённых метрик; порядок не определён.
 func (r *MemStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -82,6 +96,9 @@ func (r *MemStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	return metrics, nil
 }
 
+// SaveBatch применяет пакет метрик атомарно: сначала валидируются все
+// метрики, затем пакет применяется — counter увеличивается на дельту,
+// gauge перезаписывается. При ошибке хранилище остаётся нетронутым.
 func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -90,29 +107,31 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	tmp := make(map[string]models.Metrics, len(r.metrics))
-	for k, v := range r.metrics {
-		tmp[k] = v
-	}
-
+	// Валидируем весь батч до изменения хранилища: при ошибке хранилище
+	// остаётся нетронутым, как и в варианте с копией карты.
 	for _, m := range metrics {
 		if err := validate(m); err != nil {
 			return err
 		}
-		key := buildKey(m.ID, m.MType)
+	}
+
+	// Применяем батч на месте: копия всей карты на каждый батч
+	// была самой дорогой частью операции.
+	for _, m := range metrics {
+		key := storageKey{id: m.ID, mType: m.MType}
 
 		switch m.MType {
 		case models.Gauge:
-			tmp[key] = models.Metrics{
+			r.metrics[key] = models.Metrics{
 				ID:    m.ID,
 				MType: m.MType,
 				Value: m.Value,
 				Hash:  m.Hash,
 			}
 		case models.Counter:
-			existing, ok := tmp[key]
+			existing, ok := r.metrics[key]
 			if !ok {
-				tmp[key] = models.Metrics{
+				r.metrics[key] = models.Metrics{
 					ID:    m.ID,
 					MType: m.MType,
 					Delta: m.Delta,
@@ -120,7 +139,7 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 				}
 			} else {
 				newDelta := *existing.Delta + *m.Delta
-				tmp[key] = models.Metrics{
+				r.metrics[key] = models.Metrics{
 					ID:    m.ID,
 					MType: m.MType,
 					Delta: &newDelta,
@@ -130,12 +149,7 @@ func (r *MemStorage) SaveBatch(ctx context.Context, metrics []models.Metrics) er
 		}
 	}
 
-	r.metrics = tmp
 	return nil
-}
-
-func buildKey(id string, mType string) string {
-	return id + mType
 }
 
 func validate(m models.Metrics) error {

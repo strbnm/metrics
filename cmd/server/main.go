@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/strbnm/metrics/internal/audit"
 	"github.com/strbnm/metrics/internal/config/db"
 	config "github.com/strbnm/metrics/internal/config/server"
 	"github.com/strbnm/metrics/internal/handler"
@@ -59,9 +60,19 @@ func run() error {
 	}
 	defer cleanupStorage()
 
+	auditor, cleanupAuditor, err := newAuditor(cfg, appLogger)
+	if err != nil {
+		return fmt.Errorf("main: %w", err)
+	}
+	defer cleanupAuditor()
+
 	metricsService := service.NewMetricsService(storage, appLogger)
 
-	h := handler.NewHandler(metricsService, pinger, appLogger)
+	var auditSink handler.Auditor
+	if auditor != nil {
+		auditSink = auditor
+	}
+	h := handler.NewHandler(metricsService, pinger, auditSink, appLogger)
 
 	srv := &http.Server{
 		Addr:              cfg.RunAddr,
@@ -92,6 +103,12 @@ func run() error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		appLogger.Errorf("server shutdown error: %v", err)
+	}
+
+	// Порядок важен: сначала прекращаем приём HTTP-запросов,
+	// потом сливаем очередь аудита, потом flush хранилища
+	if auditor != nil {
+		auditor.Stop()
 	}
 
 	// Финальное сохранение метрик
@@ -200,4 +217,34 @@ func runPeriodicSave(ctx context.Context, r *repository.FileStorage, interval ti
 			return
 		}
 	}
+}
+
+// newAuditor создаёт асинхронного издателя аудита.
+// Возвращает nil-издателя (аудит отключён) и функцию освобождения ресурсов.
+func newAuditor(
+	cfg *config.Config,
+	appLogger *zap.SugaredLogger,
+) (*audit.AsyncPublisher, func(), error) {
+	cleanup := func() {}
+	var sinks []audit.Sink
+
+	if cfg.Audit.FilePath != "" {
+		fs, err := audit.NewFileSink(cfg.Audit.FilePath)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("audit file sink: %w", err)
+		}
+		sinks = append(sinks, fs)
+		cleanup = func() { fs.Close() }
+	}
+
+	if cfg.Audit.URL != "" {
+		sinks = append(sinks, audit.NewHTTPSink(cfg.Audit.URL, appLogger))
+	}
+
+	if len(sinks) == 0 {
+		appLogger.Info("audit is disabled")
+		return nil, cleanup, nil
+	}
+
+	return audit.NewAsyncPublisher(1024, 1, 4, appLogger, sinks...), cleanup, nil
 }

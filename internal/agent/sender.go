@@ -1,3 +1,6 @@
+// Package agent содержит отправщика метрик агента: батчи метрик сжимаются
+// gzip, при заданном ключе подписываются HMAC-SHA256 и отправляются на
+// сервер с повторами сетевых ошибок.
 package agent
 
 import (
@@ -17,14 +20,21 @@ import (
 
 const (
 	senderTimeout = 10 * time.Second
-	HashHeader    = "Hash-Sha256"
+
+	// HashHeader — имя заголовка с подписью тела запроса.
+	// Совпадает с middleware.HashHeader на стороне сервера.
+	HashHeader = "Hash-Sha256"
 )
 
+// Sender отправляет батчи метрик на сервер.
 type Sender struct {
 	client *resty.Client
 	key    string
 }
 
+// NewSender создаёт Sender с базовым URL сервера serverURL.
+// Если key не пуст, тело каждого запроса подписывается HMAC-SHA256
+// (заголовок HashHeader).
 func NewSender(serverURL, key string) (*Sender, error) {
 	if serverURL == "" {
 		return nil, fmt.Errorf("serverURL cannot be empty")
@@ -41,6 +51,9 @@ func NewSender(serverURL, key string) (*Sender, error) {
 	}, nil
 }
 
+// Send отправляет батч метрик POST-запросом на /updates: тело сжимается
+// gzip и, если задан ключ, подписывается (HashHeader). Сетевые ошибки
+// повторяются (retry.Do). Пустой батч — no-op.
 func (s *Sender) Send(ctx context.Context, metrics []models.Metrics) error {
 	if len(metrics) == 0 {
 		return nil

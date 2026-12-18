@@ -6,24 +6,35 @@ import (
 )
 
 const (
+	// Counter — тип метрики-счётчика: значение int64, увеличивается на дельту.
 	Counter = "counter"
-	Gauge   = "gauge"
+	// Gauge — тип метрики-датчика: значение float64, перезаписывается.
+	Gauge = "gauge"
 )
 
-// NOTE: Не усложняем пример, вводя иерархическую вложенность структур.
-// Органичиваясь плоской моделью.
-// Delta и Value объявлены через указатели,
-// что бы отличать значение "0", от не заданного значения
-// и соответственно не кодировать в структуру.
+// Metrics — универсальная модель метрики, общая для агента и сервера:
+// используется и в JSON API, и при передаче между внутренними слоями.
+//
+// Delta и Value объявлены указателями, чтобы отличать нулевое значение («0»)
+// от незаданного и не кодировать незаданное поле в JSON (omitempty).
+//
+// NOTE: для простоты примера модель плоская, без иерархической вложенности.
 type Metrics struct {
-	ID    string   `json:"id"`
-	MType string   `json:"type"`
-	Delta *int64   `json:"delta,omitempty"`
+	// ID — имя метрики.
+	ID string `json:"id"`
+	// MType — тип метрики: Counter или Gauge.
+	MType string `json:"type"`
+	// Delta — значение счётчика (заполняется только для Counter).
+	Delta *int64 `json:"delta,omitempty"`
+	// Value — значение датчика (заполняется только для Gauge).
 	Value *float64 `json:"value,omitempty"`
-	Hash  string   `json:"hash,omitempty"`
+	// Hash — подпись HMAC-SHA256; заполняется при включённом ключе подписи.
+	Hash string `json:"hash,omitempty"`
 }
 
-// Кастомная логика десериализации с валидацией MType
+// UnmarshalJSON реализует json.Unmarshaler с валидацией: проверяет, что ID
+// не пуст, а MType равен Counter или Gauge. При ошибке возвращает
+// *ValidationError со списком FieldError по каждому некорректному полю.
 func (m *Metrics) UnmarshalJSON(data []byte) error {
 	// Аliasing, чтобы избежать рекурсии при вызове json.Unmarshal.
 	type MetricAlias Metrics

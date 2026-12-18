@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// GzipMiddleware прозрачно сжимает ответы и распаковывает запросы.
+//
+// Если клиент прислал Accept-Encoding: gzip — сжимаются ответы с
+// Content-Type из compress.AllowedTypes (выставляется Content-Encoding: gzip).
+// Если запрос пришёл с Content-Encoding: gzip — его тело распаковывается
+// до передачи следующему хендлеру.
 func GzipMiddleware(h http.Handler) http.Handler {
 	gzipFn := func(w http.ResponseWriter, r *http.Request) {
 		// по умолчанию устанавливаем оригинальный http.ResponseWriter как тот,

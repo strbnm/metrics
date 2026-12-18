@@ -31,6 +31,9 @@ func Initialize(level string) (*zap.SugaredLogger, error) {
 	return log, nil
 }
 
+// SetupLogger инициализирует логгер (см. Initialize) и возвращает его вместе
+// с функцией очистки, сбрасывающей буферы (Sync). cleanup удобно вызвать
+// через defer сразу после получения.
 func SetupLogger(level string) (*zap.SugaredLogger, func(), error) {
 	logger, err := Initialize(level)
 	if err != nil {

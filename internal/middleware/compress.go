@@ -57,11 +57,18 @@ func (c *compressWriter) WriteHeader(statusCode int) {
 }
 
 // Close закрывает gzip.Writer только если было сжатие
+// и возвращает писатель в пул в любом случае
 func (c *compressWriter) Close() error {
-	if c.compress {
-		return c.zw.Close()
+	if c.zw == nil {
+		return nil
 	}
-	return nil
+	var err error
+	if c.compress {
+		err = c.zw.Close()
+	}
+	compress.PutWriter(c.zw)
+	c.zw = nil
+	return err
 }
 
 // compressReader реализует интерфейс io.ReadCloser и позволяет прозрачно для сервера
@@ -83,13 +90,17 @@ func newCompressReader(r io.ReadCloser) (*compressReader, error) {
 	}, nil
 }
 
-func (c compressReader) Read(p []byte) (n int, err error) {
+func (c *compressReader) Read(p []byte) (n int, err error) {
 	return c.zr.Read(p)
 }
 
 func (c *compressReader) Close() error {
-	if err := c.r.Close(); err != nil {
-		return err
+	if c.zr == nil {
+		return nil // повторный Close: тело закрывается и middleware, и net/http
 	}
-	return c.zr.Close()
+	err := c.r.Close()
+	// Читатель возвращается в пул для переиспользования
+	compress.PutReader(c.zr)
+	c.zr = nil
+	return err
 }
